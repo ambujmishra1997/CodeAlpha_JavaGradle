@@ -5,6 +5,26 @@ Ambuj Mishra · Java 21 · Gradle 8.14.3 · JUnit 5 · GitHub Actions
 
 In network operations, a useful question after an outage is how much downtime a service can still afford. This Java web application answers that question for a chosen time window and uptime target. It uses the JDK HTTP server, runs without a database and stores no incident data.
 
+A 30-day period at 99.9% uptime allows 43.2 minutes of downtime. After a 12-minute outage, the service can afford another **31.2 minutes**.
+
+[Download v1.0.0](https://github.com/ambujmishra1997/CodeAlpha_JavaGradle/releases/tag/v1.0.0) · [Build workflow](.github/workflows/gradle.yml) · [Evidence](#verification)
+
+![Calculator showing 31.2 minutes remaining](docs/screenshots/07-application-preview.webp)
+
+## Local architecture
+
+```mermaid
+flowchart TD
+    A["Windows browser"] -->|"localhost:8081"| B["Vagrant port forwarding"]
+    B --> C["Ubuntu VM port 8081"]
+    C -->|"Standalone option"| D["Java 21 JAR"]
+    C -->|"Compose option"| E["Docker port 8081"]
+    E --> F["JRE 21 container · UID 10001"]
+    G["JDK 21 build stage"] -->|"Gradle test and jar"| F
+```
+
+Choose one runtime at a time. Both use port 8081 in Ubuntu.
+
 ## Try it with Docker Compose
 
 From the project directory on a machine with Docker and Compose, run
@@ -17,7 +37,7 @@ sh smoke.sh
 
 The builder downloads Gradle and JUnit, runs the unit tests and creates a JAR. The final image runs that JAR as a non-root user on port 8081. Internet access is needed for the first build. The HTTP checks require curl and a POSIX shell.
 
-Open [the calculator](http://localhost:8081/) on the Docker host. From Windows, use the Ubuntu VM's reachable IP and port 8081. For example, my lab uses `http://192.168.56.82:8081/`. This local demo uses plain HTTP. Compose publishes port 8081 on the host interfaces.
+Open [the calculator](http://localhost:8081/) on the Docker host. My Vagrant setup forwards Windows localhost port 8081 to Ubuntu port 8081. This local demo uses plain HTTP. Compose publishes port 8081 on the host interfaces.
 
 ```bash
 docker compose logs --tail 20
@@ -78,10 +98,51 @@ flowchart TD
     F -->|No| H[Keep workflow artifact]
 ```
 
-A successful main build provides the JAR under Actions → workflow run → Artifacts. Only a version tag push publishes a release. For a first release, after verifying main, use `git tag v1.0.0` followed by `git push origin v1.0.0`. The release job needs repository contents write permission. The pipeline delivers a downloadable JAR. Running it on a server is a separate deployment step.
+A successful main build provides the JAR under Actions → workflow run → Artifacts. Only a version tag push publishes a release. The release job downloads the artifact from the successful build in that same run and attaches the JAR to GitHub Releases. The workflow delivers a downloadable application. Docker deployment is a separate local step.
 
-## Troubleshooting
+| Trigger | Build | Release | Total |
+| --- | --- | --- | --- |
+| [Run 1 · main](https://github.com/ambujmishra1997/CodeAlpha_JavaGradle/actions/runs/52974720888) | Passed in 19 s | Skipped | 27 s |
+| [Run 2 · v1.0.0](https://github.com/ambujmishra1997/CodeAlpha_JavaGradle/actions/runs/52975871393) | Passed in 17 s | Passed in 12 s | 52 s |
 
-- **Port in use** — Check `docker ps` and `ss -ltn | grep 8081`. Run the JAR or the Compose service one at a time.
-- **Build download fails** — Check access to the Gradle distribution and Maven Central. Review the first failing task with `sh gradlew build --stacktrace`.
-- **Browser cannot connect** — Test the health endpoint inside Ubuntu first, then confirm the VM address with `ip -br addr`.
+Both runs used commit `555274f`. The tag selected the release job. The first run shows two warnings with their details collapsed.
+
+![Tag-triggered workflow with both jobs successful](docs/screenshots/17-release-pipeline.webp)
+
+## How I resolved a port conflict
+
+Compose created the network but failed to bind host port 8081. I used the commands below to identify the listener.
+
+```bash
+sudo lsof -nP -iTCP:8081 -sTCP:LISTEN
+sudo ss -ltnp 'sport = :8081'
+```
+
+In this run, `ps -fp 11675` showed the standalone process `java -jar build/libs/uptime-budget.jar`. Removing the Compose network left that process running. I sent SIGTERM to the Java process. The first check still showed the listener. Once the port was available, Compose started successfully and the five HTTP checks passed.
+
+To repeat this safely, inspect the current PID and command before stopping anything. If the JAR is running in your terminal, press Ctrl+C there. Confirm the port is free before running `docker compose up -d`.
+
+## Verification
+
+Six unit tests exercised the calculation and input validation. The same five HTTP checks ran against both the standalone JAR and the container. The two browser captures show the result on either side of the downtime limit.
+
+| Evidence | Observed result |
+| --- | --- |
+| [01 · Gradle Dependencies](docs/screenshots/01-gradle-dependencies.png) | JUnit Jupiter 5.11.4 and Platform 1.11.4 resolved. |
+| [02 · Java Compilation](docs/screenshots/02-java-compilation.png) | The compiler generated Uptime and its nested Budget record. |
+| [03 · Unit Tests](docs/screenshots/03-unit-tests.png) | All six test cases passed with no errors or skips. |
+| [04 · JUnit Report](docs/screenshots/04-junit-report.webp) | The browser report shows 100% of tests passed. |
+| [05 · Gradle Build](docs/screenshots/05-gradle-build.png) | Gradle generated uptime-budget.jar. |
+| [06 · JAR Execution](docs/screenshots/06-jar-execution.png) | The standalone server listened on port 8081. |
+| [07 · Application Preview](docs/screenshots/07-application-preview.webp) | 12 minutes used left 31.2 minutes available. |
+| [08 · Budget Exceeded](docs/screenshots/08-budget-exceeded.webp) | 50 minutes used exceeded the budget by 6.8 minutes. |
+| [09 · Smoke Testing](docs/screenshots/09-smoke-testing.png) | The standalone JAR passed all five HTTP checks. |
+| [10 · Docker Build](docs/screenshots/10-docker-build.png) | The builder ran Gradle tests and copied the JAR to the runtime image. |
+| [11 · Compose Deployment](docs/screenshots/11-compose-deployment.png) | Compose published port 8081 after the conflict was resolved. |
+| [12 · Container Validation](docs/screenshots/12-container-validation.png) | The health endpoint returned UP and all five HTTP checks passed again. |
+| [13 · Non Root Container](docs/screenshots/13-non-root-container.png) | Both UID and GID were 10001. |
+| [14 · GitHub Actions Pipeline](docs/screenshots/14-github-actions-pipeline.webp) | The main branch build passed and skipped the release job. |
+| [15 · CI Build Steps](docs/screenshots/15-ci-build-steps.webp) | The runner built the JAR, tested the web server and uploaded the artifact. |
+| [16 · JAR Artifact](docs/screenshots/16-jar-artifact.webp) | The workflow stored the uptime-budget artifact. |
+| [17 · Release Pipeline](docs/screenshots/17-release-pipeline.webp) | Both jobs passed on the v1.0.0 tag. |
+| [18 · GitHub Release](docs/screenshots/18-github-release.webp) | GitHub Actions published the JAR alongside two source archives. |
