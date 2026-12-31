@@ -1,0 +1,6 @@
+.gradle
+.git
+build
+.idea
+.vscode
+.env

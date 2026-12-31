@@ -1,0 +1,11 @@
+.gradle/
+build/
+.idea/
+.vscode/
+*.class
+*.log
+.env
+.DS_Store
+
+# Local modernization tooling
+.github/modernize/

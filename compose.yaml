@@ -1,0 +1,6 @@
+services:
+  uptime:
+    build: .
+    image: codealpha-uptime:1.0.0
+    ports:
+      - "8081:8081"
